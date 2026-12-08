@@ -40,10 +40,16 @@ three ties of rising difficulty, play a **Quick Match**, or settle nerves in
   live shots/possession/passes, stamina bar, shot-power meter, aim reticle,
   radar minimap, and a Harbour FM commentary ticker (40 lines across 18 event
   kinds) that reacts to goals, saves, posts, fouls and set pieces. Goal
-  banners name the scorer and minute.
+  banners name the scorer and minute; the full-time screen adds a possession
+  split bar and a player of the match derived from the real match state
+  (the winning scorer, otherwise the clean-sheet / busier keeper).
 - **Three venues:** Moonharbour Night (floodlights, sweeping lighthouse beam,
-  boats and cranes beyond the stands), Dawn Docks, and Storm Pier — where rain
-  falls and wind genuinely pushes the ball sideways.
+  boats, cranes and a lit harbour skyline beyond the stands), Dawn Docks, and
+  Storm Pier — where rain falls and wind genuinely pushes the ball sideways.
+  Big detailed players wear a different patterned kit per club (pinstripes,
+  hoops, sash, slash) with shirt numbers, hair styles, headbands, a captain's
+  armband and keeper gloves; they run with a two-segment leg cycle and throw
+  their arms up under falling confetti when they score.
 - **Sound:** WebAudio synth only — whistle, kicks, tackles, post clang, crowd
   swell and bed, goal horn with a harbour shanty arpeggio. **M** mutes. No
   audio files, no images, no network requests; every pixel is canvas code.
@@ -88,11 +94,13 @@ node serve.ts   # from the repo root, serves http://localhost:8080
   `input` (keyboard/mouse), `shots` (screenshot scenes), `main` (boot, loop,
   screen flow).
 - `screenshots/` — 4 real renders of the game's own code, 1280×720 JPEG:
-  `1-start.jpg` (cover: title and options over the full pitch — both goals,
-  both teams, ball on the centre spot, scorebug and clock), `2-attack.jpg`
-  (No.9 charging a shot in the box, power meter, commentary, live stats),
-  `3-goal.jpg` (GOAL banner with scorer, crowd, momentum swung),
-  `4-results.jpg` (full-time stats, trophy, completed Harbour Cup ladder).
+  `1-start.jpg` (cover: title and options over the full pitch — harbour,
+  crowd banners, both goals, both teams, ball on the centre spot, scorebug
+  and clock), `2-attack.jpg` (No.9 charging a shot with defenders closing and
+  support arriving, reticle on the top corner, power meter, live stats),
+  `3-goal.jpg` (compact GOAL banner, scorer and team-mates celebrating under
+  confetti, ball in the net), `4-results.jpg` (Harbour Cup champions panel:
+  trophy, player of the match, full-time stats, completed ladder).
 - `shots.json` — the scenes behind the screenshots (`?shot=` + seed).
 - `vendor/makefun-game.ts` — the kit's copy, unchanged.
 - `LICENSE` — MIT.
