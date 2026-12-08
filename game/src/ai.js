@@ -8,7 +8,8 @@ import { clamp, dist, predictBall } from './physics.js';
 export function shapeSpot(state, p) {
   const dir = state.dir[p.team]; // +1 attacks +x, -1 attacks -x
   const hx = dir > 0 ? p.hx : PITCH.w - p.hx;
-  const ballPull = (state.ball.x - PITCH.w / 2) * (p.role === 'GK' ? 0.04 : p.role === 'DEF' ? 0.22 : 0.3);
+  const lineShift = p.team === 0 && state.tactic ? state.tactic.line * dir : 0; // tactic: high line or sit in
+  const ballPull = (state.ball.x - PITCH.w / 2) * (p.role === 'GK' ? 0.04 : p.role === 'DEF' ? 0.22 : 0.3) + lineShift;
   const widthPull = (state.ball.y - PITCH.h / 2) * 0.18;
   return { x: clamp(hx + ballPull, 2, 98), y: clamp(p.hy + widthPull, 3, 42) };
 }
@@ -42,7 +43,7 @@ export function aiTarget(state, p) {
     const mates = state.players.filter((q) => q.team === p.team && q.role !== 'GK')
       .sort((a, b) => dist(a, owner) - dist(b, owner));
     const rank = mates.indexOf(p);
-    const press = state.diff.press;
+    const press = state.diff.press * (p.team === 0 && state.tactic ? state.tactic.press : 1); // High Press hunts in packs
     if (rank === 0) return { x: owner.x, y: owner.y, speed: 1, press: true };            // hunt the carrier
     if (rank === 1 && press > 0.8) { // second man cuts the inside lane toward goal
       return { x: (owner.x + ownGoalX) / 2 + dir * -2, y: (owner.y + PITCH.h / 2) / 2, speed: 0.95 };

@@ -18,6 +18,9 @@ export const LINES = {
   pens: ['Penalties. Twelve yards of pure harbour nerves.', 'A shootout to settle it. Keepers, pick your corner.'],
   press: ['{team} press high, hunting in packs.', 'No time on the ball — {team} are swarming.'],
   counter: ['{team} break at pace — numbers forward!', 'Counter-attack! {team} pour forward.'],
+  sub: ['Fresh legs! {name} comes on to stretch tired defenders.', 'Substitution — {name} jogs on to a harbour roar.'],
+  tactic: ['{team} change shape — the bench is waving them into new positions!', 'Tactical switch from {team}; the press steps up a gear.'],
+  season: ['League points on the line tonight at Moonharbour!', 'Every matchday counts in the Harbour League.'], 
 };
 export function pickLine(rng, kind, vars = {}) {
   const pool = LINES[kind] || LINES.kickoff;

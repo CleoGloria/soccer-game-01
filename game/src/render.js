@@ -4,8 +4,10 @@
 // Layout zones never overlap: HUD 0-58 · sky/harbour 61-118 · crowd+banners 118-148 ·
 // pitch 148-648 · sponsor boards 652-676 · ticker 680-720. Menu title sits on the empty
 // top of the pitch, clear of the crowd banners. All art is code — no images.
-import { VIEW, PITCH, sx, sy, SPONSORS, DIFFICULTIES, VENUES, CUP_LADDER, CONTROLS } from './config.js';
-import { clockText, possessionPct } from './state.js';
+import { VIEW, PITCH, sx, sy, ux, uy, SPONSORS, DIFFICULTIES, VENUES, CUP_LADDER, CONTROLS, CLUBS } from './config.js';
+import { clockText, possessionPct, goalReplayFrame } from './state.js';
+import { bestPassOptions } from './tactics.js';
+import { leagueTableSorted, topScorersList, seasonComplete } from './season.js';
 import { clamp } from './physics.js';
 
 const FONT = '"Avenir Next","Segoe UI",system-ui,sans-serif';
@@ -34,13 +36,18 @@ export function draw(ctx, state, ui) {
   drawBackdrop(ctx, state, v);
   drawPitch(ctx, state, v);
   if (ui.screen !== 'menu') drawBoards(ctx, state); // menu bar owns the bottom strip
+  if (ui.screen === 'match') drawPassLanes(ctx, state, ui); // pass vision: shape the move, don't chase it
   const drawables = [...state.players.map((p) => ({ y: p.y, p })), { y: state.ball.y, ball: true }].sort((a, b) => a.y - b.y);
   for (const d of drawables) { if (d.ball) drawBall(ctx, state); else drawPlayer(ctx, state, d.p); }
+  if (ui.screen === 'match') drawPassLaneLabels(ctx); // labels above bodies, lanes below
   if (v.rain) drawRain(ctx, state);
   const celebrating = state.phase === 'goal'
-    || (state.phase === 'fulltime' && state.mode === 'cup' && state.result && state.result.winner === 0 && state.cupRound === 2);
+    || (state.phase === 'fulltime' && state.result && state.result.winner === 0
+      && ((state.mode === 'cup' && state.cupRound === 2)
+        || (state.mode === 'season' && state.season && seasonComplete(state.season) && state.season.champion === 0)));
   if (celebrating && ui.screen === 'match') drawConfetti(ctx, state);
   drawHUD(ctx, state, ui);
+  if (ui.screen === 'match' && state.showReplay && state.goalReplay && (state.phase === 'goal' || state.phase === 'fulltime')) drawGoalReplay(ctx, state);
   if (state.banner && state.t < state.banner.until && ui.screen === 'match') drawBanner(ctx, state);
   if (ui.screen === 'menu') drawMenu(ctx, state, ui);
   if (state.phase === 'fulltime' && ui.screen === 'match') drawFulltime(ctx, state, ui);
@@ -395,7 +402,7 @@ function drawPlayer(ctx, state, p) {
   // name pill for the ball carrier (and the controlled player) — flips above near the boards
   const isCarrier = state.ball.owner === p, isControlled = p === state.controlled && p.team === 0;
   if (isCarrier || isControlled) {
-    const label = `${p.num} ${p.name.split(' ')[1] || p.name}`;
+    const label = `${p.num} ${p.name.split(' ')[1] || p.name} · ${p.rating}`;
     ctx.font = `900 13px ${FONT}`;
     const w = ctx.measureText(label).width + 18, above = y > 592;
     const py2 = above ? y - 84 - bob : y + 36;
@@ -405,6 +412,88 @@ function drawPlayer(ctx, state, p) {
     rr(ctx, x - w / 2, py2, w, 21, 10.5); ctx.stroke();
     text(ctx, label, x, py2 + 11, 13, '#ffffff', 'center', 900);
   }
+}
+// Pass vision: dotted lanes to the two best passing options (ranked exactly as the
+// engine ranks a J pass) plus a gold through-ball arrow toward the mouse aim.
+const passLaneLabels = [];
+function drawPassLaneLabels(ctx) {
+  for (const L of passLaneLabels) {
+    ctx.fillStyle = L.bg; rr(ctx, L.x - L.w / 2, L.y - 12, L.w, 24, 12); ctx.fill();
+    ctx.strokeStyle = L.edge; ctx.lineWidth = 1.6; rr(ctx, L.x - L.w / 2, L.y - 12, L.w, 24, 12); ctx.stroke();
+    text(ctx, L.label, L.x, L.y + 1, 13, '#ffffff', 'center', 900);
+  }
+}
+function drawPassLanes(ctx, state, ui) {
+  passLaneLabels.length = 0;
+  const carrier = state.ball.owner;
+  if (!carrier || carrier.team !== 0 || state.phase !== 'play') return;
+  const cx = sx(carrier.x), cy = sy(carrier.y);
+  const aim = ui.aimPx ? { x: ux(ui.aimPx.x), y: uy(ui.aimPx.y) } : { x: 100, y: 22.5 };
+  const options = bestPassOptions(state.players, carrier, aim).slice(0, 2);
+  options.forEach((opt, i) => {
+    const q = opt.player, qx = sx(q.x + q.vx * 0.45), qy = sy(q.y + q.vy * 0.45);
+    ctx.save();
+    ctx.strokeStyle = i === 0 ? 'rgba(87,196,106,.95)' : 'rgba(255,255,255,.55)';
+    ctx.lineWidth = i === 0 ? 3.6 : 2.4; ctx.setLineDash([2, 9]); ctx.lineCap = 'round';
+    line(ctx, cx, cy - 6, qx, qy - 6);
+    ctx.setLineDash([]);
+    ctx.strokeStyle = i === 0 ? '#57c46a' : 'rgba(255,255,255,.8)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(qx, qy + 27, 24, 7.4, 0, 0, 7); ctx.stroke();
+    if (i === 0) { // label the best lane with its key
+      const mx = Math.max(56, Math.min(1224, qx)), my = qy - 58; // pill above the receiver
+      passLaneLabels.push({ x: mx, y: my, w: 84, label: 'J · PASS', bg: 'rgba(14,80,40,.94)', edge: '#57c46a' });
+    }
+    ctx.restore();
+  });
+  // Through-ball arrow into space toward the aim (K), only when aiming forward.
+  const dir = state.dir[0];
+  if ((aim.x - carrier.x) * dir > 6) {
+    const tx = sx(Math.max(2, Math.min(98, aim.x))), ty = sy(Math.max(2, Math.min(43, aim.y)));
+    ctx.save();
+    ctx.strokeStyle = 'rgba(242,193,78,.95)'; ctx.lineWidth = 3.6; ctx.setLineDash([11, 8]); ctx.lineCap = 'round';
+    line(ctx, cx, cy - 14, tx, ty - 14);
+    ctx.setLineDash([]);
+    const ang = Math.atan2((ty - 14) - (cy - 14), tx - cx);
+    ctx.fillStyle = '#f2c14e'; ctx.beginPath();
+    ctx.moveTo(tx, ty - 14); ctx.lineTo(tx - Math.cos(ang - 0.42) * 17, ty - 14 - Math.sin(ang - 0.42) * 17);
+    ctx.lineTo(tx - Math.cos(ang + 0.42) * 17, ty - 14 - Math.sin(ang + 0.42) * 17); ctx.closePath(); ctx.fill();
+    const mx = Math.max(66, Math.min(1214, cx + (tx - cx) * 0.32)), my = cy + (ty - cy) * 0.32 - 42;
+    passLaneLabels.push({ x: mx, y: my, w: 104, label: 'K · THROUGH', bg: 'rgba(122,84,8,.94)', edge: '#f2c14e' });
+    ctx.restore();
+  }
+}
+// Broadcast replay inset: the recorded build-up to the last goal, looped on a mini
+// pitch with both teams as dots and the ball trail — real recorded positions.
+function drawGoalReplay(ctx, state) {
+  const frame = goalReplayFrame(state);
+  if (!frame) return;
+  const x = 14, y = 64, w = 306, h = 158;
+  ctx.fillStyle = 'rgba(0,0,0,.4)'; rr(ctx, x + 3, y + 5, w, h, 12); ctx.fill();
+  ctx.fillStyle = 'rgba(8,16,30,.94)'; rr(ctx, x, y, w, h, 12); ctx.fill();
+  ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 2.2; rr(ctx, x, y, w, h, 12); ctx.stroke();
+  text(ctx, '▶ GOAL REPLAY', x + 14, y + 17, 15, '#f2c14e', 'left', 900);
+  text(ctx, state.lastScorer ? `${state.lastScorer.name} ${state.lastScorer.minute}'` : '', x + w - 14, y + 17, 13, '#ffffff', 'right', 800);
+  const px = x + 12, py = y + 32, pw = w - 24, ph = h - 44;
+  ctx.fillStyle = '#1e5c33'; rr(ctx, px, py, pw, ph, 6); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.65)'; ctx.lineWidth = 1.4; ctx.strokeRect(px + 3, py + 3, pw - 6, ph - 6);
+  line(ctx, px + pw / 2, py + 3, px + pw / 2, py + ph - 3);
+  ctx.beginPath(); ctx.ellipse(px + pw / 2, py + ph / 2, 22, 15, 0, 0, 7); ctx.stroke();
+  ctx.strokeRect(px + 3, py + ph * 0.28, 30, ph * 0.44); ctx.strokeRect(px + pw - 33, py + ph * 0.28, 30, ph * 0.44);
+  const frames = state.goalReplay, idx = Math.floor(state.t * 20) % frames.length;
+  ctx.strokeStyle = 'rgba(242,193,78,.85)'; ctx.lineWidth = 2.4; ctx.beginPath(); // ball trail
+  for (let i = Math.max(0, idx - 22); i <= idx; i++) {
+    const f = frames[i], bx = px + (f.bx / 100) * pw, by = py + (f.by / 45) * ph;
+    if (i === Math.max(0, idx - 22)) ctx.moveTo(bx, by); else ctx.lineTo(bx, by);
+  }
+  ctx.stroke();
+  for (const [qx, qy, team] of frame.ps) {
+    ctx.fillStyle = state.clubs[team].shirt === '#e8e4da' ? '#ffffff' : state.clubs[team].shirt;
+    ctx.beginPath(); ctx.arc(px + (qx / 100) * pw, py + (qy / 45) * ph, 4.4, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(8,16,30,.7)'; ctx.lineWidth = 1; ctx.stroke();
+  }
+  ctx.fillStyle = '#ffffff'; ctx.beginPath();
+  ctx.arc(px + (frame.bx / 100) * pw, py + (frame.by / 45) * ph, 4.8, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#22304a'; ctx.lineWidth = 1.4; ctx.stroke();
 }
 function drawBall(ctx, state) {
   const b = state.ball, x = sx(b.x), y = sy(b.y), lift = b.z * 10, r = 9.6 + b.z * 1.0;
@@ -444,8 +533,8 @@ function drawHUD(ctx, state, ui) {
   text(ctx, state.phase === 'shootout' ? 'PENS' : clockText(state), 370, 24, 20, '#fff', 'center', 900);
   text(ctx, state.phase === 'shootout' ? `R${state.pens.round}` : state.golden ? 'GOLDEN' : state.half === 1 ? '1ST HALF' : '2ND HALF', 370, 42, 9.5, '#bcd6ea', 'center', 800);
   text(ctx, `${a.name}  v  ${b.name}`, 446, 29, 16.5, '#dbe7f2', 'left', 700);
-  const modeLabel = state.mode === 'cup' ? CUP_LADDER[state.cupRound].label : state.mode === 'pens' ? 'Penalty Shootout Practice' : 'Quick Match';
-  text(ctx, `${modeLabel} · ${state.venue.name}${state.venue.wind > 1 ? ' · wind →' : ''} · ${state.diff.name}`, 1264, 29, 14.5, '#9fb8cc', 'right', 700);
+  const modeLabel = state.mode === 'cup' ? CUP_LADDER[state.cupRound].label : state.mode === 'pens' ? 'Penalty Shootout Practice' : state.mode === 'season' ? `Harbour League · Matchday ${Math.min(6, (state.season ? state.season.round : 0) + (state.phase === 'fulltime' ? 0 : 1))}/6` : 'Quick Match';
+  text(ctx, `${modeLabel} · ${state.venue.name}${state.venue.rain ? ' · rain + gusts' : state.venue.wind > 0 ? ' · light breeze' : ''} · ${state.diff.name}`, 1264, 29, 14.5, '#9fb8cc', 'right', 700);
   if (ui.screen === 'menu') return; // menu owns the bottom strip; harbour stays fully visible
   const fulltime = state.phase === 'fulltime';
   if (!fulltime) {
@@ -468,11 +557,13 @@ function drawHUD(ctx, state, ui) {
   // stamina bottom-left, above the boards
   const me = state.controlled;
   if (me && ui.screen === 'match' && !fulltime) {
-    ctx.fillStyle = 'rgba(10,18,32,.82)'; rr(ctx, 14, 606, 236, 38, 8); ctx.fill();
-    text(ctx, `${me.num} ${me.name} · ${me.role}`, 24, 618, 12, '#fff', 'left', 800);
-    ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fillRect(24, 628, 150, 7);
-    ctx.fillStyle = me.stamina > 35 ? '#57c46a' : '#e2703a'; ctx.fillRect(24, 628, 150 * me.stamina / 100, 7);
-    text(ctx, 'STAMINA', 182, 632, 9.5, '#bcd6ea', 'left', 800);
+    ctx.fillStyle = 'rgba(10,18,32,.86)'; rr(ctx, 14, 590, 304, 54, 9); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.22)'; ctx.lineWidth = 1.2; rr(ctx, 14, 590, 304, 54, 9); ctx.stroke();
+    text(ctx, `${me.num} ${me.name} · ${me.role} · RTG ${me.rating}`, 24, 603, 12.5, '#fff', 'left', 800);
+    ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fillRect(24, 613, 170, 7);
+    ctx.fillStyle = me.stamina > 35 ? '#57c46a' : '#e2703a'; ctx.fillRect(24, 613, 170 * me.stamina / 100, 7);
+    text(ctx, 'STAMINA', 202, 617, 9.5, '#bcd6ea', 'left', 800);
+    text(ctx, `TACTIC ${state.tactic.short} · T change · B SUB ×${state.subsLeft[0]}`, 24, 634, 11.5, '#ffe9a8', 'left', 800);
   }
   if (state.charging || (state.phase === 'shootout' && state.charge > 0)) {
     const w = 320, x = 640 - w / 2, y = 612;
@@ -533,26 +624,30 @@ function overlayPanel(ctx, title, sub) {
 }
 function drawHelp(ctx) {
   ctx.fillStyle = 'rgba(6,12,22,.6)'; ctx.fillRect(0, 0, VIEW.w, VIEW.h);
-  ctx.fillStyle = 'rgba(10,18,32,.96)'; rr(ctx, 340, 110, 600, 500, 16); ctx.fill();
-  ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 2.5; rr(ctx, 340, 110, 600, 500, 16); ctx.stroke();
-  text(ctx, 'HOW TO PLAY', 640, 148, 32, '#fff', 'center', 900);
+  ctx.fillStyle = 'rgba(10,18,32,.96)'; rr(ctx, 320, 84, 640, 552, 16); ctx.fill();
+  ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 2.5; rr(ctx, 320, 84, 640, 552, 16); ctx.stroke();
+  text(ctx, 'HOW TO PLAY', 640, 116, 30, '#fff', 'center', 900);
   CONTROLS.forEach(([k, what], i) => {
-    text(ctx, k, 600, 192 + i * 29, 16, '#f2c14e', 'right', 800);
-    text(ctx, what, 622, 192 + i * 29, 16, '#e8f0f7', 'left', 600);
+    text(ctx, k, 592, 150 + i * 27, 15, '#f2c14e', 'right', 800);
+    text(ctx, what, 614, 150 + i * 27, 15, '#e8f0f7', 'left', 600);
   });
-  text(ctx, 'Harbour rules: throw-ins, corners, goal kicks and free kicks — no offside.', 640, 556, 15, '#bcd6ea', 'center', 600);
-  text(ctx, 'Cup ties level at full-time go to a golden goal, then penalties. H to close.', 640, 582, 15, '#bcd6ea', 'center', 600);
+  text(ctx, 'Harbour rules: throw-ins, corners, goal kicks and free kicks — no offside.', 640, 572, 14.5, '#bcd6ea', 'center', 600);
+  text(ctx, 'League season: 6 matchdays, table + top scorers saved. Cup: golden goal, then pens. H closes.', 640, 596, 14.5, '#bcd6ea', 'center', 600);
 }
 
 // ---------- menu + full-time (button layout shared with main.js click handling) ----------
 export function menuButtons(ui) {
-  const modeName = { quick: 'QUICK MATCH', cup: 'HARBOUR CUP · 3 TIES', pens: 'PENALTY SHOOTOUT' }[ui.mode];
+  const seasonLabel = ui.season && ui.season.round > 0 && ui.season.round < 6
+    ? `LEAGUE · MATCHDAY ${ui.season.round + 1}/6` : 'LEAGUE SEASON · 6 GAMES';
+  const modeName = { season: seasonLabel, quick: 'QUICK MATCH', cup: 'HARBOUR CUP · 3 TIES', pens: 'PENALTY SHOOTOUT' }[ui.mode];
+  const tacticShort = ['2-2-2 HIGH PRESS', '1-2-3 ATTACK', '2-3-1 POSSESSION'][ui.tacticIdx || 0];
   const items = [
-    { id: 'cycle:mode', label: `MODE: ${modeName}`, w: 252 },
-    { id: 'cycle:diff', label: DIFFICULTIES[ui.diffIdx].name.toUpperCase(), w: 196 },
-    { id: 'cycle:venue', label: VENUES[ui.venueIdx].name.toUpperCase(), w: 204 },
-    { id: 'cycle:len', label: `${ui.lengthMin} MIN MATCH`, w: 140 },
-    { id: 'swap', label: ui.swapSides ? 'KICK OFF ←' : 'KICK OFF →', w: 140 },
+    { id: 'cycle:mode', label: modeName, w: 238 },
+    { id: 'cycle:tactic', label: `TACTIC ${tacticShort}`, w: 208 },
+    { id: 'cycle:diff', label: DIFFICULTIES[ui.diffIdx].name.toUpperCase(), w: 168 },
+    { id: 'cycle:venue', label: VENUES[ui.venueIdx].name.toUpperCase(), w: 196 },
+    { id: 'cycle:len', label: `${ui.lengthMin} MIN`, w: 92 },
+    { id: 'swap', label: ui.swapSides ? '← KICK OFF' : 'KICK OFF →', w: 118 },
   ];
   const btns = []; let x = 30;
   for (const it of items) { btns.push({ ...it, x, y: 654, h: 34 }); x += it.w + 10; }
@@ -571,7 +666,7 @@ function drawMenu(ctx, state, ui) {
   ctx.shadowColor = 'rgba(0,0,0,.65)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
   text(ctx, 'MOONHARBOUR DERBY', 640, 186, 46, '#ffffff', 'center', 900);
   ctx.restore();
-  text(ctx, '7-a-side harbour football · Lantern Athletic v Rustport Rovers · pass, press, shoot', 640, 215, 15, '#ffe9a8', 'center', 700);
+  text(ctx, '7-a-side harbour football · league season · cup · tactics, subs & goal replays', 640, 215, 15.5, '#ffe9a8', 'center', 800);
   // bottom option bar (boards/ticker are not drawn in the menu)
   ctx.fillStyle = 'rgba(8,16,30,.97)'; ctx.fillRect(0, 646, VIEW.w, 74);
   ctx.fillStyle = '#f2c14e'; ctx.fillRect(0, 646, VIEW.w, 3);
@@ -580,15 +675,17 @@ function drawMenu(ctx, state, ui) {
     rr(ctx, b.x, b.y, b.w, b.h, 10); ctx.fill();
     ctx.strokeStyle = b.play ? '#f2c14e' : 'rgba(255,255,255,.35)'; ctx.lineWidth = b.play ? 2.5 : 1.4;
     rr(ctx, b.x, b.y, b.w, b.h, 10); ctx.stroke();
-    text(ctx, b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.play ? 20 : 14.5, '#ffffff', 'center', 900);
+    fitText(ctx, b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.play ? 20 : 14.5, '#ffffff', 'center', 900, b.w - 14);
   }
-  fitText(ctx, 'Click an option to change it · WASD move · Shift sprint · J pass/tackle · K through/slide · hold Space shoot · L lob · Tab switch · H help · Enter kick off',
+  fitText(ctx, 'Click to change · WASD move · Shift sprint · J pass · K through · hold Space shoot · L lob · B sub · T tactic · V replay · H help · Enter kick off',
     640, 707, 14, '#bcd6ea', 'center', 600, 1220);
 }
 export function fulltimeButtons(state) {
-  const btns = [{ id: 'again', label: 'PLAY AGAIN', x: 420, y: 596, w: 200, h: 40 }];
+  const btns = [{ id: 'again', label: state.mode === 'season' && state.season && seasonComplete(state.season) ? 'NEW SEASON' : 'PLAY AGAIN', x: 420, y: 596, w: 200, h: 40 }];
   if (state.mode === 'cup' && state.result && state.result.winner === 0 && state.cupRound < 2)
     btns.push({ id: 'next', label: 'NEXT CUP TIE →', x: 640, y: 596, w: 220, h: 40, play: true });
+  if (state.mode === 'season' && state.season && !seasonComplete(state.season))
+    btns.push({ id: 'next', label: 'NEXT MATCHDAY →', x: 640, y: 596, w: 220, h: 40, play: true });
   btns.push({ id: 'menu', label: 'MAIN MENU', x: btns.length > 1 ? 880 : 640, y: 596, w: 200, h: 40 });
   return btns;
 }
@@ -609,7 +706,73 @@ export function playerOfMatch(state) {
   return { name: gk ? gk.name : state.clubs[team].name, club: state.clubs[team].short,
     reason: conceded === 0 ? `clean sheet · ${saves} save${saves === 1 ? '' : 's'}` : `${saves} save${saves === 1 ? '' : 's'} in goal` };
 }
+// Season full-time: result + player of the match + match stats on the left, the live
+// Harbour League table and Golden Boot (top scorers) chart on the right.
+function drawSeasonFulltime(ctx, state) {
+  const [a, b] = state.clubs, [pa] = possessionPct(state), season = state.season;
+  const done = seasonComplete(season);
+  const champions = done && season.champion === 0;
+  ctx.fillStyle = 'rgba(0,0,0,.4)'; rr(ctx, 196, 128, 900, 518, 18); ctx.fill();
+  const g = ctx.createLinearGradient(190, 122, 190, 646);
+  g.addColorStop(0, 'rgba(12,28,50,.97)'); g.addColorStop(1, 'rgba(8,16,30,.97)');
+  ctx.fillStyle = g; rr(ctx, 190, 122, 900, 524, 18); ctx.fill();
+  ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 3; rr(ctx, 190, 122, 900, 524, 18); ctx.stroke();
+  if (champions) drawTrophy(ctx, 640, 168);
+  text(ctx, champions ? 'HARBOUR LEAGUE CHAMPIONS!' : done ? 'SEASON COMPLETE' : 'FULL-TIME',
+    640, champions ? 218 : 168, champions ? 34 : 38, '#ffffff', 'center', 900);
+  const sy0 = champions ? 252 : 208;
+  crest(ctx, a, 478, sy0, 1.25); crest(ctx, b, 802, sy0, 1.25);
+  text(ctx, `${a.short}  ${state.score[0]} – ${state.score[1]}  ${b.short}`, 640, sy0, 38, '#f2c14e', 'center', 900);
+  const potm = playerOfMatch(state);
+  fitText(ctx, `★ PLAYER OF THE MATCH · ${potm.name} (${potm.club}) — ${potm.reason}`,
+    640, sy0 + 34, 15, '#ffe9a8', 'center', 900, 820);
+  // left: match stats
+  text(ctx, 'MATCH STATS', 410, sy0 + 66, 14, '#f2c14e', 'center', 900);
+  const rows = [
+    ['Shots (on target)', `${state.stats[0].shots} (${state.stats[0].onTarget})`, `${state.stats[1].shots} (${state.stats[1].onTarget})`],
+    ['Possession', `${pa}%`, `${100 - pa}%`],
+    ['Passes completed', `${state.stats[0].passOk}/${state.stats[0].passes}`, `${state.stats[1].passOk}/${state.stats[1].passes}`],
+    ['Tackles · Fouls', `${state.stats[0].tackles} · ${state.stats[0].fouls}`, `${state.stats[1].tackles} · ${state.stats[1].fouls}`],
+    ['Corners · Saves', `${state.stats[0].corners} · ${state.stats[0].saves}`, `${state.stats[1].corners} · ${state.stats[1].saves}`],
+    ['Substitutes used', `${state.subsMade[0].length}/3`, `${state.subsMade[1].length}/3`],
+  ];
+  rows.forEach(([label, va, vb], i) => { const ry = sy0 + 92 + i * 25;
+    text(ctx, va, 300, ry, 16, '#fff', 'right', 800);
+    text(ctx, label, 410, ry, 14.5, '#9fb8cc', 'center', 700);
+    text(ctx, vb, 520, ry, 16, '#fff', 'left', 800); });
+  const barY = sy0 + 92 + rows.length * 25 + 4;
+  ctx.fillStyle = b.shirt; rr(ctx, 250, barY, 320, 10, 5); ctx.fill();
+  ctx.fillStyle = a.shirt; rr(ctx, 250, barY, 320 * pa / 100, 10, 5); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.lineWidth = 1.2; rr(ctx, 250, barY, 320, 10, 5); ctx.stroke();
+  text(ctx, done ? `${CLUBS[season.champion].name} lift the Harbour League trophy`
+    : `Next: matchday ${season.round + 1} of 6 — table saved on this device`,
+    410, barY + 30, 13.5, '#bcd6ea', 'center', 700);
+  // right: league table + top scorers
+  const tx = 648, tw = 402;
+  text(ctx, 'HARBOUR LEAGUE TABLE', tx + tw / 2, sy0 + 66, 14, '#f2c14e', 'center', 900);
+  text(ctx, 'P   W  D  L   GD   PTS', tx + tw - 8, sy0 + 88, 12, '#9fb8cc', 'right', 800);
+  leagueTableSorted(season).forEach((row, i) => {
+    const ry = sy0 + 112 + i * 27, club = CLUBS[row.club];
+    if (row.club === 0) { ctx.fillStyle = 'rgba(14,124,134,.45)'; rr(ctx, tx, ry - 12, tw, 24, 6); ctx.fill(); }
+    text(ctx, `${i + 1}. ${club.name}`, tx + 10, ry, 15, '#ffffff', 'left', 800);
+    const gd = row.gf - row.ga;
+    text(ctx, `${row.p}   ${row.w}  ${row.d}  ${row.l}   ${gd > 0 ? '+' : ''}${gd}   ${row.pts}`,
+      tx + tw - 8, ry, 15, i === 0 ? '#ffe9a8' : '#dbe7f2', 'right', 800);
+  });
+  const gy = sy0 + 112 + 4 * 27 + 16;
+  text(ctx, '★ GOLDEN BOOT — TOP SCORERS', tx + tw / 2, gy, 14, '#f2c14e', 'center', 900);
+  topScorersList(season, 4).forEach((sc, i) => {
+    text(ctx, `${sc.name} (${CLUBS[sc.club].short})`, tx + 10, gy + 24 + i * 22, 14.5, '#ffffff', 'left', 700);
+    text(ctx, `${sc.goals} goal${sc.goals === 1 ? '' : 's'}`, tx + tw - 8, gy + 24 + i * 22, 14.5, '#ffe9a8', 'right', 800);
+  });
+  for (const btn of fulltimeButtons(state)) {
+    ctx.fillStyle = btn.play ? '#0e7c86' : 'rgba(255,255,255,.12)'; rr(ctx, btn.x, btn.y, btn.w, btn.h, 10); ctx.fill();
+    ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 2; rr(ctx, btn.x, btn.y, btn.w, btn.h, 10); ctx.stroke();
+    fitText(ctx, btn.label, btn.x + btn.w / 2, btn.y + btn.h / 2 + 1, 16, '#fff', 'center', 900, btn.w - 16);
+  }
+}
 function drawFulltime(ctx, state, ui) {
+  if (state.mode === 'season' && state.season) { drawSeasonFulltime(ctx, state); return; }
   const [a, b] = state.clubs, [pa] = possessionPct(state);
   const cupWin = state.mode === 'cup' && state.result.winner === 0 && state.cupRound === 2;
   ctx.fillStyle = 'rgba(0,0,0,.4)'; rr(ctx, 276, 152, 728, 494, 18); ctx.fill();

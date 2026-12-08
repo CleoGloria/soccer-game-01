@@ -2,6 +2,7 @@
 // the engine, plays/simulates it into the moment, then places every player explicitly so the
 // frame is dense and legible — real renders of the game's own code, never composited.
 import { createMatch, step, doShoot } from './state.js';
+import { createLeagueSeason, recordLeagueMatchday } from './season.js';
 
 const idle = { mx: 0, my: 0, sprint: false, aim: { x: 100, y: 22.5 } };
 function simulate(state, seconds, input = idle) {
@@ -21,7 +22,7 @@ export function stageShot(name, seed = 7) {
   if (name === 'start') {
     // Cover: menu over both teams in formation — harbour + crowd banners clear above the
     // title band, both goals, ball on the centre spot, scorebug + clock, options below.
-    const state = createMatch({ mode: 'cup', diffIdx: 1, venueIdx: 0, lengthMin: 4, seed, cupRound: 1 });
+    const state = createMatch({ mode: 'season', diffIdx: 1, venueIdx: 0, lengthMin: 4, seed, oppClub: 1, season: createLeagueSeason() });
     state.phase = 'kickoff'; state.phaseT = 0; state.banner = null; state.t = 3.1;
     state.commentary = ''; state.momentum = 18;
     // Lantern (left, teal) jogging into shape; Rustport (right, rust) mirroring.
@@ -37,12 +38,12 @@ export function stageShot(name, seed = 7) {
     Object.assign(state.ball, { x: 50, y: 22.5, z: 0, vx: 0, vy: 0, owner: taker, lastTouch: taker });
     state.controlled = taker;
     void mate;
-    return { state, screen: 'menu', ui: { mode: 'cup', diffIdx: 1, venueIdx: 0, lengthMin: 4, swapSides: false } };
+    return { state, screen: 'menu', ui: { mode: 'season', diffIdx: 1, venueIdx: 0, lengthMin: 4, swapSides: false, tacticIdx: 0, season: state.season } };
   }
   if (name === 'attack') {
     // Dense mid-attack: No.9 charging a shot at the edge of the box, two defenders closing,
     // support runners arriving, keeper set, reticle on the top corner, power meter up.
-    const state = createMatch({ mode: 'cup', diffIdx: 1, venueIdx: 0, lengthMin: 4, seed, cupRound: 1 });
+    const state = createMatch({ mode: 'season', diffIdx: 1, venueIdx: 0, lengthMin: 4, seed, oppClub: 1, season: createLeagueSeason() });
     simulate(state, 20);
     state.phase = 'play'; state.banner = null; state.t = 41.7;
     state.score = [1, 1]; state.half = 2; state.halfElapsed = state.halfReal * (18.4 / 45); state.clock = 63 * 60 + 24;
@@ -64,6 +65,7 @@ export function stageShot(name, seed = 7) {
     state.ball.owner = striker; state.ball.lastTouch = striker; state.controlled = striker;
     state.ball.x = striker.x + dir * 1.1; state.ball.y = striker.y + 0.4; state.ball.z = 0;
     state.charging = true; state.charge = 0.68; state.momentum = 46;
+    striker.stamina = 64; state.subsLeft[0] = 2; // one sub already used — fresh legs matter
     state.commentary = 'Sana Vela drives into the box — the harbour end rises as one!';
     state.commentaryT = 6;
     state.stats[0].shots = 7; state.stats[0].onTarget = 4; state.stats[1].shots = 5; state.stats[1].onTarget = 2;
@@ -76,7 +78,7 @@ export function stageShot(name, seed = 7) {
     const state = createMatch({ mode: 'cup', diffIdx: 2, venueIdx: 0, lengthMin: 4, seed, oppClub: 3, cupRound: 2 });
     simulate(state, 16);
     state.score = [2, 1]; state.clock = 81 * 60 + 7; state.half = 2; state.t = 58.3;
-    state.phase = 'goal'; state.phaseT = 0.4; state.momentum = 82;
+    state.phase = 'goal'; state.phaseT = 0.4; state.momentum = 82; state.t = 60.1; // replay inset mid-move
     const scorer = place(state, 0, 6, 87, 28.5, 2.5, 0.8, 1.4);
     place(state, 0, 5, 80.5, 22, 5.5, 1.8, 3.1);   // sprinting to celebrate
     place(state, 0, 4, 74, 33.5, 6, -1.4, 5.2);
@@ -99,11 +101,31 @@ export function stageShot(name, seed = 7) {
     state.commentaryT = 6;
     state.stats[0].shots = 11; state.stats[0].onTarget = 6; state.stats[1].shots = 8; state.stats[1].onTarget = 3;
     state.stats[0].poss = 520; state.stats[1].poss = 430; state.stats[0].passes = 88; state.stats[1].passes = 74;
+    state.scorers = [{ name: scorer.name, club: 0, team: 0 }];
+    state.goalReplay = Array.from({ length: 64 }, (_, i) => {
+      const f = i / 63, ease = f * f * (3 - 2 * f);
+      return { bx: 76 + ease * 24.7, by: 33 - ease * 8.4, bz: Math.sin(f * Math.PI) * 0.7,
+        ps: state.players.map((p) => [p.x - (1 - ease) * (p.team === 0 ? 9 : -4), p.y + (1 - ease) * (p.idx % 2 ? 2.5 : -2.5), p.team]) };
+    });
+    state.showReplay = true;
     return { state, screen: 'match' };
   }
-  // results: Harbour Cup won — champions panel with player of the match, completed ladder,
-  // confetti, and the winning team celebrating either side of the panel.
-  const state = createMatch({ mode: 'cup', diffIdx: 2, venueIdx: 0, lengthMin: 4, seed, oppClub: 3, cupRound: 2 });
+  // results: Harbour League won — champions panel with the final table, Golden Boot
+  // chart, player of the match, confetti, and the winning team celebrating.
+  const season = createLeagueSeason();
+  let rngState = 987654321;
+  const rng = () => { rngState = (rngState * 1664525 + 1013904223) >>> 0; return rngState / 4294967296; };
+  const yourResults = [[2, 0], [1, 1], [2, 1], [1, 0], [3, 1], [2, 1]];
+  const yourScorers = [
+    [{ name: 'Sana Vela', club: 0 }, { name: 'Kit Ambrose', club: 0 }],
+    [{ name: 'Sana Vela', club: 0 }],
+    [{ name: 'Kit Ambrose', club: 0 }, { name: 'Mina Solace', club: 0 }, { name: 'Noor Sayegh', club: 3 }],
+    [{ name: 'Sana Vela', club: 0 }],
+    [{ name: 'Sana Vela', club: 0 }, { name: 'Kit Ambrose', club: 0 }, { name: 'Jude Harrow', club: 0 }, { name: 'Tara Lind', club: 2 }],
+    [{ name: 'Kit Ambrose', club: 0 }, { name: 'Sana Vela', club: 0 }, { name: 'Iris Fenwick', club: 1 }],
+  ];
+  yourResults.forEach(([gf, ga], i) => recordLeagueMatchday(season, gf, ga, yourScorers[i], rng));
+  const state = createMatch({ mode: 'season', diffIdx: 2, venueIdx: 0, lengthMin: 4, seed, oppClub: 1, season });
   simulate(state, 12);
   state.score = [2, 1]; state.clock = 90 * 60; state.half = 2; state.phase = 'fulltime'; state.banner = null; state.t = 73.9;
   state.result = { winner: 0, pens: false };
@@ -119,7 +141,9 @@ export function stageShot(name, seed = 7) {
   Object.assign(state.ball, { x: 50, y: 22.5, z: 0, vx: 0, vy: 0, owner: null });
   Object.assign(state.stats[0], { shots: 12, onTarget: 7, passes: 96, passOk: 81, tackles: 14, fouls: 3, corners: 5, saves: 4, poss: 560 });
   Object.assign(state.stats[1], { shots: 9, onTarget: 4, passes: 82, passOk: 66, tackles: 16, fouls: 5, corners: 3, saves: 5, poss: 460 });
-  state.commentary = 'Full-time! Lantern Athletic lift the Harbour Cup under the floodlights.';
+  state.subsMade[0] = [{ off: 'Jude Harrow', on: 'Rosa Fenwick', minute: 67 }, { off: 'Tomas Rey', on: 'Nia Corso', minute: 78 }];
+  state.subsMade[1] = [{ off: 'Owen Pargeter', on: 'Marta Keel', minute: 71 }];
+  state.commentary = 'Full-time! Lantern Athletic lift the Harbour League trophy under the floodlights.';
   state.commentaryT = 99;
   return { state, screen: 'match' };
 }

@@ -18,13 +18,13 @@ export const FORMATION = [
 
 export const CLUBS = [
   { id: 'lantern', name: 'Lantern Athletic', short: 'LAN', shirt: '#0e7c86', shirt2: '#0a5a63', trim: '#f2c14e', shorts: '#083f47', socks: '#f2c14e', skin: ['#f2c49b', '#c98a5e', '#8a5a3b', '#f7d7b5', '#a96f47', '#e8b088', '#6e452a'],
-    players: [['Ivo Marlow', 1], ['Petra Quill', 4], ['Tomas Rey', 5], ['Mina Solace', 7], ['Jude Harrow', 8], ['Sana Vela', 9], ['Kit Ambrose', 11]] },
+    players: [['Ivo Marlow', 1], ['Petra Quill', 4], ['Tomas Rey', 5], ['Mina Solace', 7], ['Jude Harrow', 8], ['Sana Vela', 9], ['Kit Ambrose', 11], ['Rosa Fenwick', 14], ['Alfie Marr', 16], ['Nia Corso', 18]] },
   { id: 'rustport', name: 'Rustport Rovers', short: 'RUS', shirt: '#b34a2e', shirt2: '#8f3820', trim: '#f4e3c2', shorts: '#f4e3c2', socks: '#b34a2e', skin: ['#c98a5e', '#f2c49b', '#6e452a', '#e8b088', '#8a5a3b', '#f7d7b5', '#a96f47'],
-    players: [['Bram Tolliver', 1], ['Ada Kestrel', 3], ['Rurik Dane', 6], ['Lena Marsh', 7], ['Owen Pargeter', 10], ['Iris Fenwick', 9], ['Hugo Slade', 11]] },
+    players: [['Bram Tolliver', 1], ['Ada Kestrel', 3], ['Rurik Dane', 6], ['Lena Marsh', 7], ['Owen Pargeter', 10], ['Iris Fenwick', 9], ['Hugo Slade', 11], ['Pavel Orin', 14], ['Marta Keel', 15], ['Jonas Rook', 17]] },
   { id: 'gullwing', name: 'Gullwing Town', short: 'GUL', shirt: '#e8e4da', shirt2: '#c9c2b2', trim: '#33526e', shorts: '#33526e', socks: '#e8e4da', skin: ['#f7d7b5', '#a96f47', '#f2c49b', '#8a5a3b', '#e8b088', '#c98a5e', '#f2c49b'],
-    players: [['Nils Auber', 1], ['Cora Bisset', 2], ['Emil Voss', 5], ['Tara Lind', 6], ['Felix Orme', 8], ['June Carrick', 9], ['Silas Wren', 10]] },
+    players: [['Nils Auber', 1], ['Cora Bisset', 2], ['Emil Voss', 5], ['Tara Lind', 6], ['Felix Orme', 8], ['June Carrick', 9], ['Silas Wren', 10], ['Elsa Brandt', 13], ['Theo Lark', 16], ['Mira Solt', 19]] },
   { id: 'cinder', name: 'Cinderwick FC', short: 'CIN', shirt: '#3a3f4a', shirt2: '#262a33', trim: '#e2703a', shorts: '#1c1f26', socks: '#e2703a', skin: ['#8a5a3b', '#f2c49b', '#c98a5e', '#6e452a', '#f7d7b5', '#a96f47', '#e8b088'],
-    players: [['Vera Holt', 1], ['Dario Penn', 4], ['Moss Ellery', 5], ['Ruth Calloway', 7], ['Ilya Brandt', 8], ['Noor Sayegh', 9], ['Cas Thorne', 11]] },
+    players: [['Vera Holt', 1], ['Dario Penn', 4], ['Moss Ellery', 5], ['Ruth Calloway', 7], ['Ilya Brandt', 8], ['Noor Sayegh', 9], ['Cas Thorne', 11], ['Oskar Vane', 14], ['Lena Pyke', 16], ['Dario Fen', 18]] },
 ];
 
 // Harbour Cup ladder: three opponents, rising difficulty (index into DIFFICULTIES).
@@ -53,5 +53,6 @@ export const CONTROLS = [
   ['WASD / Arrows', 'Move'], ['Shift', 'Sprint (stamina)'], ['Mouse', 'Aim pass / shot'],
   ['J / Left click', 'Pass · tackle / press'], ['K', 'Through ball · slide tackle'],
   ['Hold Space / Right click', 'Charge shot, release to fire'], ['L', 'Lob / cross'],
-  ['Tab / Q / click mate', 'Switch player'], ['P / Esc', 'Pause'], ['H', 'Help'], ['M', 'Mute'], ['R', 'Restart match'],
+  ['Tab / Q / click mate', 'Switch player'], ['B', 'Substitute most-tired player (3 per match)'],
+  ['T', 'Change tactic / formation'], ['V', 'Toggle goal replay'], ['P / Esc', 'Pause'], ['H', 'Help'], ['M', 'Mute'], ['R', 'Restart match'],
 ];

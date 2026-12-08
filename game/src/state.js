@@ -5,6 +5,7 @@ import { PITCH, FORMATION, CLUBS, DIFFICULTIES, VENUES } from './config.js';
 import { clamp, dist, len, norm, stepBall } from './physics.js';
 import { aiTarget, nearestOpponent } from './ai.js';
 import { pickLine } from './commentary.js';
+import { tacticByIndex, applyTacticShape, playerAttributes, paceSpeedFactor, staminaDrainFactor, bestPassOptions } from './tactics.js';
 
 export function makeRng(seed = 1) { let s = seed >>> 0 || 1; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
 
@@ -12,7 +13,9 @@ export function createMatch(opts = {}) {
   const mode = opts.mode || 'quick'; // quick | cup | pens
   const diff = DIFFICULTIES[opts.diffIdx ?? 1];
   const venue = VENUES[opts.venueIdx ?? 0];
-  const clubs = [CLUBS[opts.playerClub ?? 0], CLUBS[opts.oppClub ?? 1]];
+  const clubIdx = [opts.playerClub ?? 0, opts.oppClub ?? 1];
+  const clubs = [CLUBS[clubIdx[0]], CLUBS[clubIdx[1]]];
+  const tactic = tacticByIndex(opts.tacticIdx ?? 0);
   const lengthMin = opts.lengthMin ?? 4;
   const state = {
     mode, diff, diffIdx: opts.diffIdx ?? 1, venue, venueIdx: opts.venueIdx ?? 0, clubs,
@@ -24,22 +27,32 @@ export function createMatch(opts = {}) {
     stats: [freshStats(), freshStats()], momentum: 0, commentary: '', commentaryT: 0,
     banner: null, events: [], setpiece: null, lastScorer: null, kickoffTeam: 0,
     paused: false, help: false, muted: false, result: null, pens: null, wind: venue.wind,
-    possTeam: -1, switchCooldown: 0, playGrace: 0,
+    possTeam: -1, switchCooldown: 0, playGrace: 0, clubIdx, tactic, tacticIdx: opts.tacticIdx ?? 0,
+    season: opts.season || null, scorers: [], bench: [[], []], subsLeft: [3, 3], subsMade: [[], []],
+    replayFrames: [], goalReplay: null, showReplay: true, replayAcc: 0, gust: 1,
   };
   for (let team = 0; team < 2; team++) {
     FORMATION.forEach((f, i) => {
       const [name, num] = clubs[team].players[i];
+      const attr = playerAttributes(clubIdx[team], i, f.role);
       state.players.push({
         team, idx: i, role: f.role, name, num, hx: f.hx, hy: f.hy, x: 50, y: 22.5, vx: 0, vy: 0,
         face: state.dir[team], faceY: 0, stamina: 100, anim: state.rng() * 6, think: state.rng() * 0.4,
-        slideT: 0, stumbleT: 0, diveT: 0, cards: 0, tackleCd: 0, speedBase: { GK: 9.6, DEF: 10.7, MID: 11.3, FWD: 11.9 }[f.role],
+        slideT: 0, stumbleT: 0, diveT: 0, cards: 0, tackleCd: 0, attr, rating: attr.rating,
+        speedBase: { GK: 9.6, DEF: 10.7, MID: 11.3, FWD: 11.9 }[f.role] * paceSpeedFactor(attr),
       });
     });
   }
+  for (let team = 0; team < 2; team++) // three named substitutes per club, fresh legs on the bench
+    state.bench[team] = clubs[team].players.slice(7).map(([name, num], j) => {
+      const attr = playerAttributes(clubIdx[team], 7 + j, ['MID', 'FWD', 'DEF'][j]);
+      return { name, num, attr, rating: attr.rating, used: false };
+    });
+  applyTacticShape(state.players, 0, tactic); // your chosen formation; opponents keep 2-2-2
   state.ball = { x: 50, y: 22.5, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, roll: 0, owner: null, lastTouch: null, receiver: null, shotBy: null, passFrom: null };
   resetPositions(state, 0);
   say(state, 'kickoff');
-  banner(state, mode === 'cup' ? 'HARBOUR CUP' : 'MOONHARBOUR DERBY', `${clubs[0].name} v ${clubs[1].name} · ${diff.name} · ${venue.name}`, 2.2);
+  banner(state, mode === 'cup' ? 'HARBOUR CUP' : mode === 'season' ? 'HARBOUR LEAGUE' : 'MOONHARBOUR DERBY', `${clubs[0].name} v ${clubs[1].name} · ${tactic.name} · ${venue.name}`, 2.2);
   if (mode === 'pens') startShootout(state, true);
   return state;
 }
@@ -82,19 +95,13 @@ export function doPass(state, p, aim, kind = 'ground') {
   let target = null, tx, ty;
   if (kind === 'through') { tx = clamp(aim.x, 2, 98); ty = clamp(aim.y, 2, 43); }
   else { // best-aligned team-mate toward the aim direction
-    const ad = norm(aim.x - p.x, aim.y - p.y); let bestScore = -1e9;
-    for (const q of state.players) {
-      if (q.team !== p.team || q === p) continue;
-      const d = dist(p, q), dirv = norm(q.x - p.x, q.y - p.y);
-      const score = (dirv.x * ad.x + dirv.y * ad.y) * 30 - d * 0.35 + (q.role === 'FWD' ? 2 : 0);
-      if (score > bestScore) { bestScore = score; target = q; }
-    }
+    target = bestPassOptions(state.players, p, aim)[0]?.player || null;
     if (!target) return false;
     const lead = kind === 'lob' ? 0.25 : 0.45;
     tx = target.x + target.vx * lead; ty = target.y + target.vy * lead;
   }
   const d = Math.max(2, Math.hypot(tx - p.x, ty - p.y));
-  const speed = kind === 'lob' ? clamp(13 + d * 0.55, 16, 30) : kind === 'through' ? clamp(15 + d * 0.75, 18, 34) : clamp(14 + d * 0.85, 17, 36);
+  const speed = (kind === 'lob' ? clamp(13 + d * 0.55, 16, 30) : kind === 'through' ? clamp(15 + d * 0.75, 18, 34) : clamp(14 + d * 0.85, 17, 36)) * (0.92 + p.attr.pass * 0.0016);
   const n = norm(tx - p.x, ty - p.y);
   ball.owner = null; ball.receiver = target; ball.passFrom = p; ball.lastTouch = p; ball.shotBy = null;
   ball.x = p.x + n.x * 1.1; ball.y = p.y + n.y * 1.1;
@@ -115,7 +122,7 @@ export function doShoot(state, p, power, aim) {
   if (Math.abs(tx - goalX) > 6) tx = goalX; // shots are aimed at the goal mouth, mouse picks the corner
   ty = clamp(ty, PITCH.h / 2 - 7.5, PITCH.h / 2 + 7.5);
   const n = norm(tx - p.x, ty - p.y);
-  const speed = 23 + power * 27;
+  const speed = (23 + power * 27) * (0.9 + p.attr.shoot * 0.002); // shooting attribute = shot pace
   ball.owner = null; ball.receiver = null; ball.passFrom = null; ball.lastTouch = p; ball.shotBy = p;
   ball.x = p.x + n.x * 1.1; ball.y = p.y + n.y * 1.1;
   ball.vx = n.x * speed; ball.vy = n.y * speed;
@@ -140,7 +147,7 @@ export function doTackle(state, p, slide = false) {
   const fromBehind = (owner.face * (p.x - owner.x) + owner.faceY * (p.y - owner.y)) < -0.4;
   const foulChance = slide ? (fromBehind ? 0.55 : 0.3) : (fromBehind ? 0.14 : 0.04);
   if (state.rng() < foulChance) { giveFoul(state, p, owner); return true; }
-  const winChance = slide ? 0.78 : 0.66;
+  const winChance = clamp((slide ? 0.78 : 0.66) + (p.attr.tackle - 70) * 0.003, 0.45, 0.9);
   if (state.rng() < winChance) {
     ball.owner = p; ball.lastTouch = p; ball.shotBy = null; ball.receiver = null;
     owner.stumbleT = 0.45; say(state, 'tackle', { name: p.name }); emit(state, 'tackle');
@@ -198,6 +205,8 @@ function goalScored(state, team) {
   state.score[team]++;
   const scorer = state.ball.lastTouch && state.ball.lastTouch.team === team ? state.ball.lastTouch : state.players.find((p) => p.team === team && p.idx === 5);
   state.lastScorer = { name: scorer.name, team, minute: Math.max(1, Math.floor(state.clock / 60)) };
+  state.scorers.push({ name: scorer.name, club: state.clubIdx[team], team });
+  state.goalReplay = state.replayFrames.slice(-110); state.showReplay = true;
   say(state, 'goal', { name: scorer.name, team: state.clubs[team].name });
   banner(state, 'GOAL!', `${scorer.name} ${state.lastScorer.minute}' · ${state.clubs[0].short} ${state.score[0]}–${state.score[1]} ${state.clubs[1].short}`, 3);
   state.momentum = clamp(state.momentum + (team === 0 ? 45 : -45), -100, 100);
@@ -228,6 +237,7 @@ function endHalfOrMatch(state) {
     say(state, 'halftime'); banner(state, 'HALF-TIME', `${state.clubs[0].short} ${state.score[0]}–${state.score[1]} ${state.clubs[1].short} · sides switch`, 3);
     emit(state, 'whistle'); state.phase = 'halftime'; state.phaseT = 0;
     for (const p of state.players) p.stamina = clamp(p.stamina + 35, 0, 100);
+    if (state.players.some((p) => p.team === 1 && p.role !== 'GK' && p.stamina < 58)) makeSubstitution(state, 1);
     return;
   }
   if (state.score[0] === state.score[1] && state.mode === 'cup' && !state.golden) {
@@ -245,6 +255,49 @@ function finishMatch(state, pensWinner = null) {
   say(state, 'fulltime'); emit(state, 'whistle'); emit(state, 'crowd');
   const verdict = winner === -1 ? 'Honours even at the harbour' : `${state.clubs[winner].name} take it`;
   banner(state, 'FULL-TIME', `${state.clubs[0].short} ${state.score[0]}–${state.score[1]} ${state.clubs[1].short}${pensWinner !== null ? ' · on penalties' : ''} · ${verdict}`, 9999);
+}
+
+// ---------- substitutions, tactics, goal replay ----------
+// Bring on a fresh named substitute for the most tired outfielder (3 per match).
+export function makeSubstitution(state, team = 0) {
+  if (state.subsLeft[team] <= 0 || state.phase === 'fulltime' || state.phase === 'shootout') return null;
+  const sub = state.bench[team].find((b) => !b.used);
+  const tired = state.players.filter((p) => p.team === team && p.role !== 'GK' && state.ball.owner !== p)
+    .sort((a, b) => a.stamina - b.stamina)[0];
+  if (!sub || !tired) return null;
+  const off = { name: tired.name, num: tired.num };
+  sub.used = true; state.subsLeft[team]--;
+  tired.name = sub.name; tired.num = sub.num; tired.attr = sub.attr; tired.rating = sub.rating;
+  tired.stamina = 100; tired.cards = 0;
+  tired.speedBase = { GK: 9.6, DEF: 10.7, MID: 11.3, FWD: 11.9 }[tired.role] * paceSpeedFactor(sub.attr);
+  const record = { off: off.name, on: sub.name, minute: Math.max(1, Math.floor(state.clock / 60)) };
+  state.subsMade[team].push(record);
+  if (team === 0) { say(state, 'sub', { name: sub.name }); banner(state, 'SUBSTITUTION', `${sub.name} on for ${off.name} · ${state.subsLeft[0]} left`, 1.8); }
+  emit(state, 'whistle');
+  return record;
+}
+// Cycle your formation + pressing style mid-match (menu choice is the starting tactic).
+export function cycleTactic(state) {
+  state.tacticIdx = (state.tacticIdx + 1) % 3;
+  state.tactic = tacticByIndex(state.tacticIdx);
+  applyTacticShape(state.players, 0, state.tactic);
+  say(state, 'tactic', { team: state.clubs[0].short });
+  banner(state, `TACTIC: ${state.tactic.name.toUpperCase()}`, 'Formation and pressing changed — shape up!', 1.8);
+  return state.tactic;
+}
+// The recorded build-up to the last goal, looped for the replay inset.
+export function goalReplayFrame(state) {
+  const frames = state.goalReplay;
+  if (!frames || !frames.length) return null;
+  return frames[Math.floor(state.t * 20) % frames.length];
+}
+function recordReplayFrame(state, dt) {
+  state.replayAcc += dt;
+  if (state.replayAcc < 0.05) return;
+  state.replayAcc = 0;
+  state.replayFrames.push({ bx: state.ball.x, by: state.ball.y, bz: state.ball.z,
+    ps: state.players.map((p) => [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10, p.team]) });
+  if (state.replayFrames.length > 170) state.replayFrames.shift(); // last ~8.5 seconds
 }
 
 // ---------- penalty shootout ----------
@@ -348,6 +401,9 @@ export function step(state, input = EMPTY, dt = 1 / 60) {
     return;
   }
   // live play
+  state.gust = state.venue.rain ? 0.65 + 0.65 * (0.5 + 0.5 * Math.sin(state.t * 0.7)) : 1;
+  state.wind = state.venue.wind * state.gust; // Storm Pier gusts genuinely bend the ball
+  recordReplayFrame(state, dt);
   state.halfElapsed += dt;
   if (state.golden) { state.goldenT += dt; state.clock = 90 * 60 + state.goldenT * 10;
     if (state.goldenT > 60) { say(state, 'pens'); startShootout(state); return; } }
@@ -369,12 +425,15 @@ function animate(state, dt) {
     p.tackleCd = Math.max(0, (p.tackleCd || 0) - dt);
     p.slideT = Math.max(0, p.slideT - dt); p.stumbleT = Math.max(0, p.stumbleT - dt); p.diveT = Math.max(0, p.diveT - dt);
     const sprinting = sp > p.speedBase * 1.08;
-    p.stamina = clamp(p.stamina + (sprinting ? -13 : sp > 6 ? -2.5 : 7.5) * dt, 4, 100);
+    p.stamina = clamp(p.stamina + (sprinting ? -13 * staminaDrainFactor(p.attr) : sp > 6 ? -2.5 : 7.5) * dt, 4, 100);
   }
 }
 function handlePlayerInput(state, input, dt) {
   const ball = state.ball, me = state.controlled;
   if (input.switch) switchPlayer(state);
+  if (input.sub) makeSubstitution(state, 0);
+  if (input.tactic) cycleTactic(state);
+  if (input.replay) state.showReplay = !state.showReplay;
   if (input.clickMate) { const q = state.players.find((p) => p.team === 0 && p.role !== 'GK' && dist(p, input.clickMate) < 2.4); if (q) { state.controlled = q; state.switchCooldown = 1.2; } }
   if (!me) return;
   if (ball.owner === me) {
